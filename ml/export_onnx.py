@@ -14,7 +14,7 @@ import os
 
 # Must match train_model.py
 class IKNet(nn.Module):
-    def __init__(self, hidden=(256, 256, 128, 64), dropout=0.1):
+    def __init__(self, hidden=(512, 512, 256, 128), dropout=0.05):
         super().__init__()
         layers = []
         in_sz = 3

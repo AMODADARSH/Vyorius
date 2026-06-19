@@ -65,7 +65,6 @@ std::vector<IKSolution> IKSolver::solve(const Position& target) const {
         double z_adj    = z - cfg.L1;
 
         double d_sq = r_target * r_target + z_adj * z_adj;
-        double d    = std::sqrt(d_sq);
 
         // law of cosines for θ3
         double cos_t3 = (d_sq - cfg.L2 * cfg.L2 - cfg.L3 * cfg.L3)

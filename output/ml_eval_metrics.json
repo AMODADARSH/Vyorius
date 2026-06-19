@@ -1,0 +1,14 @@
+{
+  "num_samples": 6000,
+  "mean_pos_error": 0.010792351365716098,
+  "max_pos_error": 0.608520156308408,
+  "p95_pos_error": 0.02212841222438335,
+  "p99_pos_error": 0.08497808540244982,
+  "median_pos_error": 0.007266080875820909,
+  "mean_angle_error": 0.13254209657810623,
+  "max_angle_error": 3.6242055647454725,
+  "p95_angle_error": 0.31138059683239333,
+  "success_rate_1mm": 0.6166666666666667,
+  "success_rate_5mm": 30.06666666666667,
+  "success_rate_1cm": 66.86666666666666
+}

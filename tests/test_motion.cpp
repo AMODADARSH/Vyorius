@@ -89,8 +89,7 @@ void test_multi_segment() {
 void test_min_duration_positive() {
     RobotArm arm;
     MotionPlanner planner(arm);
-    double d = planner.computeMinDuration({0,0,0}, {2.0, -1.5, 1.0});
-    assert(d > 0.1);   // must be at least the 100 ms floor
+    assert(planner.computeMinDuration({0,0,0}, {2.0, -1.5, 1.0}) > 0.1);   // must be at least the 100 ms floor
 }
 
 void test_stationary_trajectory() {

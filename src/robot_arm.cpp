@@ -31,7 +31,7 @@ Position RobotArm::forwardKinematics(const JointAngles& joints) const {
 
 // ─── Joint Positions ──────────────────────────────────────────────────────────
 std::vector<Position> RobotArm::getJointPositions(const JointAngles& joints) const {
-    const double t1 = joints[0], t2 = joints[1], t3 = joints[2];
+    const double t1 = joints[0], t2 = joints[1];
     const double c1 = std::cos(t1), s1 = std::sin(t1);
 
     std::vector<Position> pos;

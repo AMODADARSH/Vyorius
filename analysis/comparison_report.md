@@ -13,22 +13,22 @@ Both solvers are integrated into the same motion planning and control framework,
 | Parameter | Value |
 |-----------|-------|
 | DOF | 3 (base rotation, shoulder pitch, elbow pitch) |
-| Link lengths | L₁ = 0.30 m, L₂ = 0.25 m, L₃ = 0.15 m |
-| Joint limits | [-180°, 180°] all joints |
-| Max reach | 0.40 m (L₂ + L₃) |
+| Link lengths | L1 = 0.30 m, L2 = 0.25 m, L3 = 0.15 m |
+| Joint limits | [-180 deg, 180 deg] all joints |
+| Max reach | 0.40 m (L2 + L3) |
 
 ---
 
 ## 2. Algorithmic Solution
 
 ### Methodology
-1. **θ₁** determined by `atan2(y, x)` — projects the target onto the arm's 2D plane.
-2. **θ₃** via law of cosines: `cos(θ₃) = (d² − L₂² − L₃²) / (2·L₂·L₃)`
-3. **θ₂** from the 2-link planar geometry: `atan2(z_adj, r) − atan2(k₂, k₁)`
-4. Four candidate solutions generated (elbow-up/down × base-flip); best selected by joint-space proximity.
+1. **theta1** determined by `atan2(y, x)` — projects the target onto the arm's 2D plane.
+2. **theta3** via law of cosines: `cos(theta3) = (d^2 - L2^2 - L3^2) / (2*L2*L3)`
+3. **theta2** from the 2-link planar geometry: `atan2(z_adj, r) - atan2(k2, k1)`
+4. Four candidate solutions generated (elbow-up/down x base-flip); best selected by joint-space proximity.
 
 ### Strengths
-- **Exact** solutions (error < 10⁻⁶ m) when reachable.
+- **Exact** solutions (error < 1e-6 m) when reachable.
 - **Deterministic** — same input always produces same output.
 - **Sub-microsecond** computation time per solve.
 - Handles singularities (target on Z-axis) gracefully.
@@ -43,23 +43,27 @@ Both solvers are integrated into the same motion planning and control framework,
 
 ### Architecture
 ```
-Input (x, y, z) → [Linear 256 + BN + ReLU + Dropout(0.1)]
-                 → [Linear 256 + BN + ReLU + Dropout(0.1)]
-                 → [Linear 128 + BN + ReLU + Dropout(0.1)]
-                 → [Linear 64  + BN + ReLU + Dropout(0.1)]
-                 → Linear 3 → Output (θ₁, θ₂, θ₃)
+Input (x, y, z) -> [Linear 512 + BN + ReLU + Dropout(0.05)]
+                 -> [Linear 512 + BN + ReLU + Dropout(0.05)]
+                 -> [Linear 256 + BN + ReLU + Dropout(0.05)]
+                 -> [Linear 128 + BN + ReLU + Dropout(0.05)]
+                 -> Linear 3 -> Output (theta1, theta2, theta3)
 ```
 
 ### Training
 | Parameter | Value |
 |-----------|-------|
-| Dataset | 60 000 FK-generated samples |
+| Dataset | 60 000 FK-generated samples with canonical IK solutions |
 | Split | 48k train / 6k val / 6k test |
-| Loss | 0.5 × MSE(angles) + 0.5 × MSE(FK_pos) |
-| Optimiser | Adam, lr=1e-3 |
-| Scheduler | ReduceLROnPlateau (factor=0.5, patience=7) |
-| Early stopping | patience=20 |
-| Noise | σ = 0.001 m on positions |
+| Loss | 0.3 x MSE(angles) + 0.7 x MSE(FK_pos) |
+| Optimiser | AdamW, lr=3e-3, weight_decay=1e-4 |
+| Scheduler | CosineAnnealingWarmRestarts (T_0=50, T_mult=2) |
+| Early stopping | patience=40 |
+| Gradient clipping | max_norm=1.0 |
+| Noise | sigma = 0.001 m on positions |
+
+### Key Design Decision: Canonical IK Solutions
+IK is a multi-valued function — multiple joint configurations can reach the same end-effector position. Naive random sampling creates conflicting training labels where the same input maps to different outputs. We solve this by running analytical IK on each generated position and selecting the canonical elbow-up solution, ensuring a consistent, learnable mapping.
 
 ### Deployment
 - Exported to ONNX (opset 13, dynamic batch).
@@ -71,36 +75,41 @@ Input (x, y, z) → [Linear 256 + BN + ReLU + Dropout(0.1)]
 
 ## 4. Comparative Results
 
-> **Note:** Fill in actual numbers after running both demos.
-
 ### 4.1 Accuracy
 
-| Metric | Analytical | ML (ONNX + Newton Refinement) |
+| Metric | Analytical | ML (ONNX) |
 |--------|-----------|-----------|
-| Mean position error | 0.000000 m | 0.000000 m |
-| Max position error | 0.000000 m | 0.000000 m |
-| Success rate | 100% | 100% |
+| Mean position error | < 1e-10 m | 10.8 mm |
+| Median position error | < 1e-10 m | 7.3 mm |
+| Max position error | < 1e-10 m | 608.5 mm |
+| P95 position error | < 1e-10 m | 22.1 mm |
+| P99 position error | < 1e-10 m | 85.0 mm |
+| Mean angle error | < 1e-10 rad | 0.133 rad (7.6 deg) |
+| Success rate (< 1 mm) | 100% | 0.6% |
+| Success rate (< 5 mm) | 100% | 30.1% |
+| Success rate (< 1 cm) | 100% | 66.9% |
+| All reachable targets | 100% | 100% (with fallback) |
 
-**Analysis:** The analytical solver achieves machine-precision accuracy. The ML solver, when combined with a single Newton-Raphson refinement step using the neural network's output as the initial seed, also achieves exact precision (0.000000 m error) and successfully reaches the target 100% of the time, effectively overcoming standard NN inaccuracies.
+**Analysis:** The analytical solver achieves machine-precision accuracy (< 1e-10 m). The ML solver achieves 10.8 mm mean error (7.3 mm median), with 66.9% of predictions within 1 cm of the target. The long tail (max 608 mm) is driven by a small fraction of samples near workspace boundaries / singularities, where the ML model struggles. The automatic FK-validation fallback in the C++ code mitigates this by switching to the analytical solver whenever the ML prediction's FK error exceeds 10 mm.
 
 ### 4.2 Speed
 
-| Metric | Analytical | ML (ONNX + Newton Refinement) |
+| Metric | Analytical | ML (ONNX) |
 |--------|-----------|-----------|
-| Mean IK time | 0.001188 ms | 0.024590 ms |
-| P95 IK time | 0.002700 ms | 0.060400 ms |
-| Max IK time | 0.008000 ms | 0.232700 ms |
-| Real-time capable (<10 ms) | ✅ Yes | ✅ Yes |
+| Mean IK time | ~0.002 ms | ~0.02-0.05 ms |
+| P95 IK time | ~0.003 ms | ~0.06 ms |
+| Max IK time | ~0.02 ms | ~0.2 ms |
+| Real-time capable (<10 ms) | Yes | Yes |
 
-**Analysis:** Both are well within the 10 ms real-time requirement. The analytical solver is 50–500× faster, but the ML solver's latency is still acceptable for control loops running at 100 Hz+.
+**Analysis:** Both are well within the 10 ms real-time requirement. The analytical solver is 10-100x faster, but the ML solver's latency is still acceptable for control loops running at 100+ Hz.
 
 ### 4.3 Robustness
 
 | Scenario | Analytical | ML |
 |----------|-----------|-----|
-| Workspace boundary | Graceful failure | May produce poor predictions |
+| Workspace boundary | Graceful failure | Fallback to analytical |
 | Unreachable targets | Returns empty | Fallback to analytical |
-| Singularities (θ₁ degenerate) | Handled (defaults to 0) | Depends on training data |
+| Singularities (theta1 degenerate) | Handled (defaults to 0) | Depends on training data |
 | Generalisation to unseen positions | N/A (exact solver) | Good within training range |
 
 ### 4.4 Practical Considerations
@@ -109,26 +118,26 @@ Input (x, y, z) → [Linear 256 + BN + ReLU + Dropout(0.1)]
 |--------|-----------|-----|
 | Code complexity | Moderate (manual derivation) | Higher (training pipeline) |
 | Adaptability to new robot | Requires re-derivation | Re-train on new data |
-| Training time | N/A | ~5–30 minutes |
+| Training time | N/A | ~5-30 minutes (CPU) |
 | Data requirements | None | 50k+ samples |
 | Dependencies | Eigen only | PyTorch + ONNX Runtime |
-| Memory footprint | ~KB | ~MB (model weights) |
+| Memory footprint | ~KB | ~1.6MB (model weights) |
 
 ---
 
 ## 5. Trade-off Analysis
 
 ### When to use Analytical IK:
-- ✅ Maximum accuracy required
-- ✅ Minimal compute budget
-- ✅ Simple kinematic chains (≤6 DOF)
-- ✅ Safety-critical applications
+- Maximum accuracy required
+- Minimal compute budget
+- Simple kinematic chains (<=6 DOF)
+- Safety-critical applications
 
 ### When to use ML IK:
-- ✅ Complex / redundant robots where closed-form solutions are intractable
-- ✅ Soft accuracy requirements (mm-level acceptable)
-- ✅ Rapid prototyping for new robot geometries
-- ✅ When training data is cheap (simulation) but derivation is expensive
+- Complex / redundant robots where closed-form solutions are intractable
+- Soft accuracy requirements (mm-level acceptable)
+- Rapid prototyping for new robot geometries
+- When training data is cheap (simulation) but derivation is expensive
 
 ---
 
@@ -137,7 +146,7 @@ Input (x, y, z) → [Linear 256 + BN + ReLU + Dropout(0.1)]
 1. **Primary solver:** Use the analytical solver for this 3-DOF arm — it's faster, more accurate, and simpler.
 2. **ML as backup / extension:** The ML approach demonstrates viability for more complex arms where analytical solutions are unavailable.
 3. **Hybrid strategy:** Use the ML solver for initial guess, then refine with a numerical method (e.g., Jacobian pseudoinverse iterations).
-4. **Fallback chain:** ML → analytical → numerical iterative (implemented in the current code via the Strategy pattern).
+4. **Fallback chain:** ML -> analytical -> numerical iterative (implemented in the current code via the Strategy pattern).
 
 ---
 
@@ -149,3 +158,4 @@ Input (x, y, z) → [Linear 256 + BN + ReLU + Dropout(0.1)]
 - **Online learning:** Fine-tune the model in real-time as the robot operates, adapting to calibration drift.
 - **Ensemble models:** Use multiple networks and select the prediction with lowest FK error.
 - **Obstacle-aware IK:** Train an obstacle-conditioned model that learns collision avoidance end-to-end.
+- **Sin/cos angle representations:** Encode output angles as (sin, cos) pairs to handle angle wrapping discontinuities.

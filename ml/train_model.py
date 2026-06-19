@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Train a neural network for inverse kinematics.
 
-Architecture : MLP  3 → 256 → 256 → 128 → 64 → 3
+Architecture : MLP  3 → 512 → 512 → 256 → 128 → 3
 Loss         : α · MSE(joint_angles) + (1−α) · MSE(FK_position_error)
-Optimiser    : Adam with ReduceLROnPlateau
+Optimiser    : AdamW with CosineAnnealingWarmRestarts
 """
 
 import torch
@@ -51,7 +51,7 @@ class IKDataset(Dataset):
 # ─── Model ───────────────────────────────────────────────────────────────────
 
 class IKNet(nn.Module):
-    def __init__(self, hidden=(256, 256, 128, 64), dropout=0.1):
+    def __init__(self, hidden=(512, 512, 256, 128), dropout=0.05):
         super().__init__()
         layers = []
         in_sz = 3
@@ -69,10 +69,14 @@ class IKNet(nn.Module):
 # ─── Training ────────────────────────────────────────────────────────────────
 
 def train(data_dir="data", model_dir="models",
-          epochs=200, batch_size=512, lr=1e-3,
-          alpha=0.5, patience=20, device=None):
+          epochs=500, batch_size=512, lr=3e-3,
+          alpha=0.1, patience=40, device=None):
     """
     alpha : weight for joint-angle MSE  (1−alpha for FK-position MSE).
+    NOTE: We use alpha=0.1 (mostly position loss) because IK is a multi-valued
+    function — multiple joint configs reach the same position. Training on
+    angle MSE alone tries to average between configs and fails. Focusing on
+    position loss allows the network to freely choose any valid config.
     """
     if device is None:
         device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -86,14 +90,19 @@ def train(data_dir="data", model_dir="models",
                           num_workers=0, pin_memory=True)
 
     model = IKNet().to(device)
-    opt   = optim.Adam(model.parameters(), lr=lr)
-    sched = optim.lr_scheduler.ReduceLROnPlateau(
-                opt, mode="min", factor=0.5, patience=7)
+    opt   = optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
+    sched = optim.lr_scheduler.CosineAnnealingWarmRestarts(opt, T_0=50, T_mult=2)
 
     os.makedirs(model_dir, exist_ok=True)
     best_val, wait = float("inf"), 0
     history = {"train_loss": [], "val_loss": [],
                "val_angle_mse": [], "val_pos_mse": []}
+
+    print(f"\nTraining IKNet: {sum(p.numel() for p in model.parameters())} parameters")
+    print(f"  epochs={epochs}, batch={batch_size}, lr={lr}, alpha={alpha}")
+    print(f"  Architecture: 3 -> 512 -> 512 -> 256 -> 128 -> 3\n")
+
+    t_start = time.time()
 
     for epoch in range(1, epochs + 1):
         # ── Train ────────────────────────────────────────────────────────
@@ -110,10 +119,13 @@ def train(data_dir="data", model_dir="models",
 
             opt.zero_grad()
             loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
 
             train_loss_sum += loss.item() * len(pos)
             n_train += len(pos)
+
+        sched.step()
 
         # ── Validate ─────────────────────────────────────────────────────
         model.eval()
@@ -143,12 +155,13 @@ def train(data_dir="data", model_dir="models",
         history["val_angle_mse"].append(val_ang)
         history["val_pos_mse"].append(val_pos)
 
-        sched.step(val_avg)
-
         if epoch % 10 == 0 or epoch == 1:
+            elapsed = time.time() - t_start
+            pos_rmse_mm = (val_pos ** 0.5) * 1000
             print(f"Epoch {epoch:3d}  "
                   f"train={train_avg:.6f}  val={val_avg:.6f}  "
-                  f"ang_mse={val_ang:.6f}  pos_mse={val_pos:.6f}")
+                  f"pos_rmse={pos_rmse_mm:.2f}mm  "
+                  f"[{elapsed:.0f}s]")
 
         # ── Early stopping ───────────────────────────────────────────────
         if val_avg < best_val:
@@ -167,7 +180,9 @@ def train(data_dir="data", model_dir="models",
 
     # Save final model.
     torch.save(model.state_dict(), f"{model_dir}/final_model.pth")
-    print(f"\nBest validation loss: {best_val:.6f}")
+    elapsed = time.time() - t_start
+    print(f"\nTraining complete in {elapsed:.1f}s")
+    print(f"Best validation loss: {best_val:.6f}")
     print(f"Model saved to {model_dir}/")
     return model
 
@@ -176,11 +191,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--data",    default="data")
     parser.add_argument("--models",  default="models")
-    parser.add_argument("--epochs",  type=int,   default=200)
+    parser.add_argument("--epochs",  type=int,   default=500)
     parser.add_argument("--batch",   type=int,   default=512)
-    parser.add_argument("--lr",      type=float, default=1e-3)
-    parser.add_argument("--alpha",   type=float, default=0.5)
-    parser.add_argument("--patience",type=int,   default=20)
+    parser.add_argument("--lr",      type=float, default=3e-3)
+    parser.add_argument("--alpha",   type=float, default=0.1)
+    parser.add_argument("--patience",type=int,   default=40)
     args = parser.parse_args()
 
     train(args.data, args.models, args.epochs, args.batch,

@@ -63,8 +63,7 @@ void test_multiple_solutions() {
 void test_unreachable() {
     RobotArm arm;
     IKSolver ik(arm);
-    auto sol = ik.solveBest({5.0, 0.0, 0.0});
-    assert(!sol.has_value());
+    assert(!ik.solveBest({5.0, 0.0, 0.0}).has_value());
 }
 
 void test_singularity_above() {
@@ -86,13 +85,16 @@ void test_best_is_closest() {
 
     auto all  = ik.solve(target);
     auto best = ik.solveBest(target, current);
-    assert(best.has_value());
+    if (!best.has_value()) { std::cerr << "  FAIL  no best solution\n"; assert(false); }
 
     // Verify best is the one closest to current.
     double best_dist = (best->angles - current).norm();
-    for (const auto& s : all) {
-        double d = (s.angles - current).norm();
-        assert(d >= best_dist - 1e-10);
+    for (size_t i = 0; i < all.size(); ++i) {
+        double d = (all[i].angles - current).norm();
+        if (d < best_dist - 1e-10) {
+            std::cerr << "  FAIL  solution " << i << " is closer than best\n";
+            assert(false);
+        }
     }
 }
 

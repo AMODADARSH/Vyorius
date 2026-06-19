@@ -3,12 +3,17 @@ build/
 cmake-build-*/
 out/
 
-# Output
-output/
+# Generated output (CSV trajectories, benchmarks)
+output/*.csv
+
+# Datasets (too large for git, regenerate with ml/generate_dataset.py)
 data/
 
-# Models (keep .onnx, ignore large .pth)
+# PyTorch weights (use .onnx for inference)
 models/*.pth
+
+# Assignment question (not part of submission)
+ML_Engineer_Intern_Technical_Assessment_CPP.md
 
 # Python
 __pycache__/

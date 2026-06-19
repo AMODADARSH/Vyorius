@@ -18,7 +18,7 @@ Joint 3 (θ₃)  →  Elbow pitch     (Y-axis)     L₃ = 0.15 m
 | **Inverse Kinematics** | Geometric solver (law of cosines, up to 4 solutions) |
 | **Motion Planning** | Quintic polynomial interpolation with vel/accel limits |
 | **Obstacle Avoidance** | Sphere + box collision detection, waypoint re-routing |
-| **ML IK Solver** | 4-layer MLP (PyTorch → ONNX → C++ inference) |
+| **ML IK Solver** | 4-layer MLP 512→512→256→128 (PyTorch → ONNX → C++ inference) |
 | **Controller** | Strategy pattern — swap algorithmic / ML solvers |
 
 ---
@@ -181,14 +181,14 @@ class MLIKStrategy          : public IKStrategy { ... };
 
 | Parameter | Value |
 |-----------|-------|
-| Architecture | MLP: 3 → 256 → 256 → 128 → 64 → 3 |
-| Activation | ReLU + BatchNorm + Dropout(0.1) |
-| Loss | 0.5 × MSE(angles) + 0.5 × MSE(FK position) |
-| Optimiser | Adam, lr=1e-3, ReduceLROnPlateau |
+| Architecture | MLP: 3 → 512 → 512 → 256 → 128 → 3 |
+| Activation | ReLU + BatchNorm + Dropout(0.05) |
+| Loss | 0.1 × MSE(angles) + 0.9 × MSE(FK position) |
+| Optimiser | AdamW, lr=3e-3, CosineAnnealingWarmRestarts |
 | Training data | 48 000 samples (80% of 60 000) |
 | Validation data | 6 000 samples |
 | Test data | 6 000 samples |
-| Early stopping | patience = 20 epochs |
+| Early stopping | patience = 40 epochs |
 
 ---
 
