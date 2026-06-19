@@ -1,0 +1,29 @@
+# Build
+build/
+cmake-build-*/
+out/
+
+# Output
+output/
+data/
+
+# Models (keep .onnx, ignore large .pth)
+models/*.pth
+
+# Python
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+venv/
+
+# IDE
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+
+# OS
+.DS_Store
+Thumbs.db
